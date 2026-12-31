@@ -1,0 +1,99 @@
+# Ansible lookup plugin for vwsm
+
+The `vwsm` lookup plugin reads secrets with the [vwsm tool](../vwsm/README.md) on the Ansible controller.
+It calls `vwsm` once for each lookup, also if the lookup has more than one secret.
+
+Status: proof of concept. Do not store real secrets with it.
+
+CAUTION: Ansible can print the values of the secrets. Set `no_log: true` on each task that uses a secret.
+
+## Setup
+
+1. Install `vwsm` on the controller in a folder in your `PATH`.
+2. Create a machine account with read access to the project.
+3. Create an access token for the machine account.
+4. Set the address of the server: `export VWSM_SERVER=https://vault.example.com`.
+5. Set the access token in the environment as `VWSM_ACCESS_TOKEN`. Do not write it in a playbook.
+6. Set the folder of the plugin: `export ANSIBLE_LOOKUP_PLUGINS=<repository>/tools/ansible/lookup_plugins`.
+
+## Read secrets
+
+CAUTION: Do not put the lookup directly in a variable, for example in `group_vars`.
+Ansible evaluates the lookup each time it uses the variable. Each time, `vwsm` does a new login.
+The default limit of the server is 10 logins in sequence, and then one login each minute.
+
+1. Read the secrets once, at the start of the play, with `set_fact`.
+2. Set `run_once: true`. If it is not set, Ansible does the lookup again for each host.
+3. Set `no_log: true`.
+
+This task reads one secret:
+
+```yaml
+- name: Read the database password
+  ansible.builtin.set_fact:
+    db_password: "{{ lookup('vwsm', 'c1ab60b2-6408-4a80-8c11-8c39b220a624') }}"
+  run_once: true
+  no_log: true
+```
+
+This task reads two secrets with one login. `query` returns a list in the same sequence as the IDs:
+
+```yaml
+- name: Read the database credentials
+  ansible.builtin.set_fact:
+    credentials: "{{ query('vwsm', username_id, password_id) }}"
+  run_once: true
+  no_log: true
+```
+
+Use `query` for more than one secret. `lookup` joins the values with commas.
+
+With `run_once: true`, all hosts of the play get the values.
+If you use `serial`, Ansible does the lookup once for each batch.
+Do not use `cacheable: true`, because it can write the values to the fact cache.
+
+If the plugin cannot read one of the secrets, the task fails.
+The error does not contain the output of `vwsm`, because that output can contain secrets.
+
+## Connected secrets
+
+A connected secret is connected to the password of a vault entry. The two stay in sync.
+If the password changes in the vault, the lookup gives the new password immediately.
+This applies if the vault entry is in the same organization and is not in the trash.
+
+The plugin shows this warning if `vwsm` cannot get the change of the vault entry:
+
+```text
+vwsm: the secret <id> may be outdated. Its vault entry was changed, open the web vault to update it.
+```
+
+The task does not fail. The lookup returns the stored value of the secret.
+
+1. Open the web vault.
+2. Update the secret or the vault entry.
+3. Run the playbook again.
+
+The plugin only reads secrets.
+The switch "May also change the connected vault entry" of the machine account has no effect on the lookup.
+The switch is off by default. Keep it off for Ansible.
+The [vwsm tool](../vwsm/README.md) describes what the switch does.
+
+## Options
+
+An argument of the lookup has priority over the variable. The variable has priority over the environment.
+
+| Argument | Ansible variable | Environment variable | Default |
+|---|---|---|---|
+| `server` | `vwsm_server` | `VWSM_SERVER` | None, required |
+| `access_token` | `vwsm_access_token` | `VWSM_ACCESS_TOKEN` | None, required |
+| `executable` | `vwsm_executable` | `VWSM_EXECUTABLE` | `vwsm` |
+| `timeout` | `vwsm_timeout` | `VWSM_TIMEOUT` | 30 seconds for each lookup |
+
+## Tests
+
+The tests use a program that replaces `vwsm`. They do not need a server. They need Python 3.11 or later.
+
+1. Open the folder `tools/ansible`.
+2. Find the Python program of Ansible in the first line of `ansible-playbook`: `head -1 "$(command -v ansible-playbook)"`.
+3. Set `ANSIBLE_HOME` and `ANSIBLE_LOCAL_TEMP` to a temporary folder.
+4. Run `<python> -B -m unittest discover -s tests -v`.
