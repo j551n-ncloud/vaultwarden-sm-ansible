@@ -59,8 +59,9 @@ The error does not contain the output of `vwsm`, because that output can contain
 
 A connected secret is connected to one value of a vault entry. The two stay in sync.
 The value is the password, the username, the notes, a custom field or the private key of an SSH key entry.
-If the value changes in the vault, the lookup gives the new value immediately.
+If the password, the username, the notes or the private key changes in the vault, the lookup gives the new value immediately.
 This applies if the vault entry is in the same organization and is not in the trash.
+A new value of a custom field reaches the lookup only after an Owner or Admin opened the web vault.
 The [vwsm tool](../vwsm/README.md#read-a-connected-secret) lists the cases in which this does not occur.
 
 The plugin shows this warning if `vwsm` cannot get the change of the vault entry:
