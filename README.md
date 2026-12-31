@@ -23,8 +23,7 @@ CAUTION: Ansible can print the values of the secrets. Set `no_log: true` on each
 ## Read secrets
 
 CAUTION: Do not put the lookup directly in a variable, for example in `group_vars`.
-Ansible evaluates the lookup each time it uses the variable. Each time, `vwsm` does a new login.
-The default limit of the server is 10 logins in sequence, and then one login each minute.
+Ansible evaluates the lookup each time it uses the variable. Each time, `vwsm` asks the server again.
 
 1. Read the secrets once, at the start of the play, with `set_fact`.
 2. Set `run_once: true`. If it is not set, Ansible does the lookup again for each host.
@@ -40,7 +39,7 @@ This task reads one secret:
   no_log: true
 ```
 
-This task reads two secrets with one login. `query` returns a list in the same sequence as the IDs:
+This task reads two secrets with one call of `vwsm`. `query` returns a list in the same sequence as the IDs:
 
 ```yaml
 - name: Read the database credentials
@@ -58,6 +57,18 @@ Do not use `cacheable: true`, because it can write the values to the fact cache.
 
 If the plugin cannot read one of the secrets, the task fails.
 The error does not contain the output of `vwsm`, because that output can contain secrets.
+
+## Logins
+
+The default limit of the server is 10 logins in sequence, and then one login each minute.
+`vwsm` [saves the login](https://github.com/j551n-ncloud/vaultwarden-sm-tools/blob/main/vwsm/README.md#saved-session) and uses it for the next lookups.
+`vwsm` gets the environment of the controller. Thus `HOME`, `XDG_STATE_HOME` and `VWSM_STATE_DIR` apply.
+Lookups that start at the same time, before a login is saved, each do a login.
+
+| Condition | Result |
+|---|---|
+| `HOME`, `XDG_STATE_HOME` and `VWSM_STATE_DIR` are not set. | Each lookup does a login. |
+| `VWSM_STATE_DIR=none` is set. | Each lookup does a login. |
 
 ## Connected secrets
 

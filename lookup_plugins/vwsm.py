@@ -16,7 +16,7 @@ name: vwsm
 short_description: Read secret values with vwsm
 description:
   - Run C(vwsm secret get --json) on the controller once for each lookup, with all UUIDs.
-  - Each lookup is one login, which counts against the login rate limit of the server.
+  - C(vwsm) saves the login in the home folder of the controller user and uses it again, see its README.
   - Ansible evaluates a lookup in a variable each time the variable is used, so read the secrets once with C(set_fact).
   - Use C(query) or C(wantlist=True) to keep multiple values separate.
   - Set C(no_log) on every task that uses the values.

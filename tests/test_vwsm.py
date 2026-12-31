@@ -125,6 +125,13 @@ class TestVwsm(unittest.TestCase):
         self.assertEqual(os.environ["VWSM_ACCESS_TOKEN"], "wrong")
         self.assertEqual(os.environ["VWSM_SERVER"], "wrong")
 
+    def test_vwsm_gets_where_to_save_the_login(self):
+        # Without it, every lookup would log in again
+        folders = dict(HOME="/home/test", XDG_STATE_HOME="/state", VWSM_STATE_DIR="/sessions")
+        with patch.dict(os.environ, folders), patch("subprocess.run", wraps=subprocess.run) as run:
+            self.plugin.run([FIRST])
+        self.assertEqual({key: run.call_args.kwargs["env"].get(key) for key in folders}, folders)
+
     def test_ansible_variables_are_ignored(self):
         # A host can return them as facts
         variables = dict(vwsm_server="wrong", vwsm_access_token="wrong", vwsm_executable="wrong", vwsm_timeout=9)
