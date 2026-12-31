@@ -30,32 +30,24 @@ options:
     type: str
     env:
       - name: VWSM_SERVER
-    vars:
-      - name: vwsm_server
   access_token:
     description: Required machine account access token.
     type: str
     no_log: true
     env:
       - name: VWSM_ACCESS_TOKEN
-    vars:
-      - name: vwsm_access_token
   executable:
     description: Program name or path on the controller.
     type: str
     default: vwsm
     env:
       - name: VWSM_EXECUTABLE
-    vars:
-      - name: vwsm_executable
   timeout:
     description: Maximum time in whole seconds for each lookup.
     type: int
     default: 30
     env:
       - name: VWSM_TIMEOUT
-    vars:
-      - name: vwsm_timeout
 """
 
 EXAMPLES = """
@@ -95,7 +87,9 @@ class LookupModule(LookupBase):
             raise AnsibleError("vwsm requires one or more secret IDs in UUID format.")
 
         try:
-            self.set_options(var_options=variables, direct=kwargs)
+            # No Ansible variables: a host which was taken over could set them as facts, and so choose the program which
+            # gets the token
+            self.set_options(direct=kwargs)
         except AnsibleError:
             # Ansible can include malformed option values in the exception chain.
             raise AnsibleError("Invalid vwsm options. Check the settings and their types.") from None

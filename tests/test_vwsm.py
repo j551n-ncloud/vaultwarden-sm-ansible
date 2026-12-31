@@ -114,21 +114,24 @@ class TestVwsm(unittest.TestCase):
     def test_all_option_sources_and_precedence(self):
         path = str(self.program.rename(self.program.with_name("fake vwsm")))
         options = dict(server=SERVER, access_token=TOKEN, executable=path, timeout=7)
-        variables = {"vwsm_" + k: v for k, v in options.items()}
-        os.environ.update({k.upper(): str(v) for k, v in variables.items()})
+        os.environ.update({"VWSM_" + k.upper(): str(v) for k, v in options.items()})
         with patch("subprocess.run", wraps=subprocess.run) as run:
             self.assertEqual(self.plugin.run([FIRST]), [VALUE])
             self.assertEqual(run.call_args.kwargs["timeout"], 7)
             os.environ.update(VWSM_SERVER="wrong", VWSM_ACCESS_TOKEN="wrong",
                               VWSM_EXECUTABLE="wrong", VWSM_TIMEOUT="8")
-            self.assertEqual(self.plugin.run([FIRST], variables=variables), [VALUE])
-            self.assertEqual(run.call_args.kwargs["timeout"], 7)
-            wrong = dict(vwsm_server="wrong", vwsm_access_token="wrong",
-                         vwsm_executable="wrong", vwsm_timeout=9)
-            self.assertEqual(self.plugin.run([FIRST], variables=wrong, **options), [VALUE])
+            self.assertEqual(self.plugin.run([FIRST], **options), [VALUE])
             self.assertEqual(run.call_args.kwargs["timeout"], 7)
         self.assertEqual(os.environ["VWSM_ACCESS_TOKEN"], "wrong")
         self.assertEqual(os.environ["VWSM_SERVER"], "wrong")
+
+    def test_ansible_variables_are_ignored(self):
+        # A host can return them as facts
+        variables = dict(vwsm_server="wrong", vwsm_access_token="wrong", vwsm_executable="wrong", vwsm_timeout=9)
+        with patch("subprocess.run", wraps=subprocess.run) as run:
+            self.assertEqual(self.plugin.run([FIRST], variables=variables), [VALUE])
+        self.assertEqual(run.call_args.args[0][0], "vwsm")
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
     def warnings_for(self, stderr):
         os.environ["FAKE_MODE"] = "stderr:" + stderr

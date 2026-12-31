@@ -57,9 +57,11 @@ The error does not contain the output of `vwsm`, because that output can contain
 
 ## Connected secrets
 
-A connected secret is connected to the password of a vault entry. The two stay in sync.
-If the password changes in the vault, the lookup gives the new password immediately.
+A connected secret is connected to one value of a vault entry. The two stay in sync.
+The value is the password, the username, the notes, a custom field or the private key of an SSH key entry.
+If the value changes in the vault, the lookup gives the new value immediately.
 This applies if the vault entry is in the same organization and is not in the trash.
+The [vwsm tool](../vwsm/README.md#read-a-connected-secret) lists the cases in which this does not occur.
 
 The plugin shows this warning if `vwsm` cannot get the change of the vault entry:
 
@@ -80,14 +82,21 @@ The [vwsm tool](../vwsm/README.md) describes what the switch does.
 
 ## Options
 
-An argument of the lookup has priority over the variable. The variable has priority over the environment.
+Set each option as an argument of the lookup or in the environment of the controller.
+An argument has priority over the environment.
+The plugin ignores Ansible variables such as `vwsm_server`.
 
-| Argument | Ansible variable | Environment variable | Default |
-|---|---|---|---|
-| `server` | `vwsm_server` | `VWSM_SERVER` | None, required |
-| `access_token` | `vwsm_access_token` | `VWSM_ACCESS_TOKEN` | None, required |
-| `executable` | `vwsm_executable` | `VWSM_EXECUTABLE` | `vwsm` |
-| `timeout` | `vwsm_timeout` | `VWSM_TIMEOUT` | 30 seconds for each lookup |
+| Argument | Environment variable | Default |
+|---|---|---|
+| `server` | `VWSM_SERVER` | None, required |
+| `access_token` | `VWSM_ACCESS_TOKEN` | None, required |
+| `executable` | `VWSM_EXECUTABLE` | `vwsm` |
+| `timeout` | `VWSM_TIMEOUT` | 30 seconds for each lookup |
+
+WARNING: Do not pass values from facts or from registered results as options.
+A host that an attacker controls can set these values.
+It can then choose the program that runs on the controller with the access token.
+It can also choose the server that gets the token.
 
 ## Tests
 
