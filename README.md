@@ -1,9 +1,14 @@
 # Ansible lookup plugin for vwsm
 
+This is an unofficial plugin for an unofficial [fork of Vaultwarden with a Secrets Manager](https://github.com/j551n-ncloud/vaultwarden-sm/tree/secrets-manager).
+One person maintains it. It is not from the Vaultwarden team or the Bitwarden team.
+The official Vaultwarden has no Secrets Manager. This plugin does not work with it.
+Do not send questions about this plugin to Vaultwarden or Bitwarden.
+Use the [issues of this repository](https://github.com/j551n-ncloud/vaultwarden-sm-ansible/issues). For a security problem, see [SECURITY.md](SECURITY.md).
+
 The `vwsm` lookup plugin reads secrets with the [vwsm tool](https://github.com/j551n-ncloud/vaultwarden-sm-tools/blob/main/vwsm/README.md) on the Ansible controller.
 It calls `vwsm` once for each lookup, also if the lookup has more than one secret.
 
-The plugin belongs to the [Vaultwarden fork with a Secrets Manager](https://github.com/j551n-ncloud/vaultwarden-sm/tree/secrets-manager).
 `vwsm` is in [vaultwarden-sm-tools](https://github.com/j551n-ncloud/vaultwarden-sm-tools).
 
 Status: proof of concept. Do not store real secrets with it.
@@ -72,7 +77,7 @@ Lookups that start at the same time, before a login is saved, each do a login.
 
 ## Connected secrets
 
-A connected secret is connected to one value of a vault entry. The two stay in sync.
+A connected secret is connected to one value of a vault entry. The two stay in sync, with exceptions.
 The value is the password, the username, the notes, a custom field or the private key of an SSH key entry.
 If the password, the username, the notes or the private key changes in the vault, the lookup gives the new value immediately.
 This applies if the vault entry is in the same organization and is not in the trash.
