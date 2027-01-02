@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ SERVER = "https://vault.example.test"
 TOKEN = "dummy-token-$()"
 VALUE = "  päss,word\r\n{{ 6 * 7 }} \t\n\n"
 VALUES = {FIRST: VALUE, SECOND.lower(): "end\r", EMPTY: ""}
+UNICODE = "Gr\u00fc\u00dfe \u4e16\u754c \U0001F511\nsecond line\r\n\u2028end"
 FAKE = r'''
 import json
 import os
@@ -38,6 +40,16 @@ if os.environ["VWSM_SERVER"] != SERVER or os.environ["VWSM_ACCESS_TOKEN"] != TOK
     sys.exit(3)
 
 mode = os.environ.get("FAKE_MODE")
+if os.environ.get("VWSM_CA_FILE") != os.environ.get("FAKE_CA_FILE"):
+    sys.exit(4)
+if mode == "unicode":
+    sys.stdout.buffer.write(json.dumps({ids[0]: UNICODE}, ensure_ascii=False).encode("utf-8"))
+    sys.exit(0)
+if mode and mode.startswith("fail:"):
+    # The streams of a failed vwsm can have anything in them
+    print(TOKEN, "dummy-secret", flush=True)
+    sys.stderr.write(f"Warning: dummy-secret {TOKEN}\n{mode.removeprefix('fail:')}\n")
+    sys.exit(1)
 if mode and mode.startswith("stderr:"):
     sys.stderr.write(mode.removeprefix("stderr:"))
     mode = None
@@ -62,7 +74,7 @@ print(json.dumps({i: VALUES[i] for i in ids}))
 class TestVwsm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        lookup_loader.add_directory(str(ROOT / "lookup_plugins"))
+        lookup_loader.add_directory(str(ROOT / "plugins" / "lookup"))
 
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -70,12 +82,12 @@ class TestVwsm(unittest.TestCase):
         self.program.write_text(
             f"#!{sys.executable}\n"
             f"SERVER = {SERVER!r}\nTOKEN = {TOKEN!r}\n"
-            f"VALUES = {VALUES!r}\n" + FAKE,
+            f"VALUES = {VALUES!r}\nUNICODE = {UNICODE!a}\n" + FAKE,
             encoding="utf-8",
         )
         self.program.chmod(0o700)
         self.enterContext(patch.dict(os.environ, PATH=str(directory)))
-        for key in ("VWSM_EXECUTABLE", "VWSM_TIMEOUT", "FAKE_MODE"):
+        for key in ("VWSM_EXECUTABLE", "VWSM_TIMEOUT", "VWSM_CA_FILE", "FAKE_MODE", "FAKE_CA_FILE"):
             os.environ.pop(key, None)
         os.environ.update(VWSM_SERVER=SERVER, VWSM_ACCESS_TOKEN=TOKEN)
         self.plugin = lookup_loader.get("vwsm")
@@ -100,6 +112,7 @@ class TestVwsm(unittest.TestCase):
                 with self.assertRaisesRegex(AnsibleError, "unexpected answer") as caught:
                     self.plugin.run([FIRST])
                 self.assertIsNone(caught.exception.__context__)
+                self.assertNotIn(TOKEN, "".join(traceback.format_exception(caught.exception)))
                 self.assertNotIn("dummy-secret", "".join(traceback.format_exception(caught.exception)))
 
     def test_lookup_and_query_leave_templates_literal(self):
@@ -207,17 +220,218 @@ class TestVwsm(unittest.TestCase):
                 self.assertNotIn(TOKEN, diagnostic)
                 self.assertNotIn("dummy-secret", diagnostic)
 
+    def fail_with(self, mode, **options):
+        """The message of the error, after it was checked that nothing secret is in it or printed."""
+        os.environ["FAKE_MODE"] = mode
+        output = io.StringIO()
+        with patch.object(Display, "warning") as warning, redirect_stdout(output), redirect_stderr(output), \
+                self.assertNoLogs():
+            with self.assertRaises(AnsibleError) as caught:
+                self.plugin.run([FIRST], **options)
+        warning.assert_not_called()
+        self.assertIsNone(caught.exception.__context__)
+        diagnostic = output.getvalue() + "".join(traceback.format_exception(caught.exception))
+        self.assertNotIn(TOKEN, diagnostic)
+        self.assertNotIn("dummy-secret", diagnostic)
+        return str(caught.exception)
+
+    # The lines of vwsm 0.2.0, seen against a local server which failed in each way
+    def test_outages(self):
+        texts = ["io: Connection refused (os error 61)", "io: Connection refused (os error 111)",
+                 "io: Connection reset by peer (os error 104)", "io: Connection timed out (os error 110)",
+                 "io: No route to host (os error 113)", "io: Network is unreachable (os error 101)",
+                 "io: Network is down (os error 100)", "io: Host is down (os error 112)", "io: Peer disconnected",
+                 "timeout: global", "timeout: connect"]
+        texts += [f"/identity/connect/token: {status} no message" for status in (502, 503, 504)]
+        texts.append(f"/api/secrets/{FIRST}: 503 no message")
+        for text in texts:
+            with self.subTest(text=text):
+                message = self.fail_with("fail:Error: " + text)
+                self.assertIn("vwsm failed to read the secrets: the server is not reachable", message)
+
+    def test_refusals(self):
+        for status, text in ((400, "/identity/connect/token: 400 invalid_client"),
+                             (401, "/identity/connect/token: 401 no message"),
+                             (403, f"/api/secrets/{FIRST}: 403 io: Connection refused"),
+                             (404, f"/api/secrets/{FIRST}: 404 see /alive: 503 dummy-secret")):
+            with self.subTest(text=text):
+                message = self.fail_with("fail:Error: " + text)
+                self.assertIn(f"The server refused the vwsm request (HTTP {status})", message)
+                self.assertNotIn("not reachable", message)
+
+    def test_login_limit(self):
+        message = self.fail_with("fail:Error: /identity/connect/token: 429 Too many logins, wait a minute and try again")
+        self.assertIn("Too many logins", message)
+        self.assertNotIn("not reachable", message)
+
+    def test_other_failures_are_not_outages(self):
+        for text, hint in (
+            ("Error: io: failed to lookup address information: Name or service not known", "does not resolve"),
+            ("Error: io: invalid peer certificate: UnknownIssuer", "certificate"),
+            ("Error: VWSM_CA_FILE: can't use /x: No such file or directory (os error 2)", "CA file"),
+            ("Error: The server has to use https", "https"),
+            ("Error: /identity/connect/token: 500 no message", "HTTP 500"),
+            ("Error: /identity/connect/token: 302 no message", "HTTP 302"),
+            ("Error: /identity/connect/token: 530 no message", "HTTP 530"),
+            ("Error: The answer has no access_token", "Check the server"),
+            ("Error: io: something new", "Check the server"),
+            ("Warning: io: Connection refused", "Check the server"),
+            ("Error: dummy-secret timeout: global", "Check the server"),
+        ):
+            with self.subTest(text=text):
+                message = self.fail_with("fail:" + text)
+                self.assertIn("vwsm failed to read the secrets. ", message)
+                self.assertIn(hint, message)
+                self.assertNotIn("not reachable", message)
+
+    def test_own_timeout_is_an_outage(self):
+        self.assertIn("vwsm timed out while reading the secrets: the server is not reachable",
+                      self.fail_with("slow", timeout=1))
+
+    def test_program_which_cannot_start(self):
+        self.program.chmod(0o600)
+        self.assertIn("Cannot run vwsm", self.fail_with(""))
+        self.program.chmod(0o700)
+        self.assertIn("Cannot run vwsm", self.fail_with("", access_token=TOKEN + "\0"))
+
+    def test_ca_file(self):
+        for value in ("/etc/ssl/option.pem", "/etc/ssl/environment.pem"):
+            os.environ["FAKE_CA_FILE"] = value
+            with self.subTest(value=value):
+                if value.endswith("option.pem"):
+                    self.assertEqual(self.plugin.run([FIRST], ca_file=value), [VALUE])
+                    self.assertNotIn("VWSM_CA_FILE", os.environ)
+                else:
+                    os.environ["VWSM_CA_FILE"] = value
+                    self.assertEqual(self.plugin.run([FIRST]), [VALUE])
+        os.environ["FAKE_CA_FILE"] = "/etc/ssl/option.pem"
+        self.assertEqual(self.plugin.run([FIRST], ca_file="/etc/ssl/option.pem"), [VALUE])
+
+    def test_unicode_and_line_breaks(self):
+        os.environ["FAKE_MODE"] = "unicode"
+        # No locale which knows UTF-8, as in many jobs
+        with patch.dict(os.environ, LANG="C", LC_ALL="C"):
+            self.assertEqual(self.plugin.run([FIRST]), [UNICODE])
+
     def test_ansible_doc(self):
         doc = subprocess.check_output(
             [sys.executable, "-m", "ansible.cli.doc", "-t", "lookup", "-j", "vwsm"],
-            env=dict(os.environ, ANSIBLE_LOOKUP_PLUGINS=str(ROOT / "lookup_plugins")),
+            env=dict(os.environ, ANSIBLE_LOOKUP_PLUGINS=str(ROOT / "plugins" / "lookup")),
         )
         entry = json.loads(doc)["vwsm"]
-        self.assertIn("_list", entry["return"])
+        self.assertIn("_raw", entry["return"])
+        self.assertEqual(set(entry["doc"]["options"]),
+                         {"_terms", "server", "access_token", "ca_file", "executable", "timeout"})
         examples = entry["examples"]
         self.assertGreater(examples.count("- name:"), 0)
         self.assertEqual(examples.count("- name:"), examples.count("no_log: true"))
         self.assertEqual(examples.count("- name:"), examples.count("run_once: true"))
+
+
+PLAYBOOK = r"""
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ids: ["FIRST", "SECOND"]
+  tasks:
+    - name: Read with query and lookup
+      ansible.builtin.set_fact:
+        both: "{{ query('j551n.vaultwarden_sm.vwsm', *ids) }}"
+        one: "{{ lookup('j551n.vaultwarden_sm.vwsm', ids[1]) }}"
+      run_once: true
+      no_log: true
+
+    - name: The values are exact
+      ansible.builtin.assert:
+        that:
+          - both == [lookup('ansible.builtin.env', 'WANTED') | from_json, 'end\r']
+          - one == 'end\r'
+        quiet: true
+      no_log: true
+
+    - name: Tell an outage from a refusal
+      block:
+        - name: Read with a token from a variable
+          ansible.builtin.set_fact:
+            unused: "{{ lookup('j551n.vaultwarden_sm.vwsm', 'FAILS', access_token=token) }}"
+          vars:
+            token: "{{ lookup('ansible.builtin.env', 'VWSM_ACCESS_TOKEN') }}"
+          no_log: true
+      rescue:
+        - name: Show the class of the failure
+          ansible.builtin.debug:
+            msg: "outage={{ ansible_failed_result.msg is search('the server is not reachable') }}"
+"""
+
+
+class TestCollection(unittest.TestCase):
+    """Installed with ansible-galaxy into an empty folder, then used by its full name."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "VWSM_"))}
+        cls.env.update(ANSIBLE_HOME=str(cls.directory / "home"), ANSIBLE_LOCAL_TEMP=str(cls.directory / "tmp"),
+                       ANSIBLE_COLLECTIONS_PATH=str(cls.directory / "collections"), ANSIBLE_NOCOLOR="1")
+        cls.cli("galaxy", "collection", "build", str(ROOT), "--output-path", str(cls.directory))
+        archive, = cls.directory.glob("j551n-vaultwarden_sm-*.tar.gz")
+        cls.cli("galaxy", "collection", "install", str(archive), "-p", str(cls.directory / "collections"))
+
+    @classmethod
+    def cli(cls, name, *args, **env):
+        result = subprocess.run([sys.executable, "-m", "ansible.cli." + name, *args], cwd=cls.directory,
+                                env=dict(cls.env, **env), capture_output=True, text=True, timeout=120, check=False)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_installed_files(self):
+        installed = self.directory / "collections/ansible_collections/j551n/vaultwarden_sm"
+        for name in ("plugins/lookup/vwsm.py", "meta/runtime.yml", "README.md", "LICENSE", "SECURITY.md"):
+            self.assertTrue((installed / name).is_file(), name)
+        for name in ("lookup_plugins", ".github", ".git"):
+            self.assertFalse((installed / name).exists(), name)
+
+    def test_ansible_doc_by_full_name(self):
+        self.assertIn("ca_file", self.cli("doc", "-t", "lookup", "j551n.vaultwarden_sm.vwsm"))
+
+    def test_documented_check_refuses_empty_values_and_line_breaks(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        examples = (ROOT / "plugins/lookup/vwsm.py").read_text(encoding="utf-8")
+        tasks = [next(b for b in re.findall(r"```yaml\n(.*?)```", readme, re.S) if "ansible.builtin.assert" in b),
+                 "- name:" + re.search(r'EXAMPLES = r\"""(.*?)\"""', examples, re.S)[1].split("- name:")[-1]]
+        playbook = self.directory / "check.yml"
+        for task in tasks:
+            playbook.write_text("- hosts: localhost\n  gather_facts: false\n  tasks:\n"
+                                + "".join("    " + line for line in task.splitlines(True)), encoding="utf-8")
+            for value, good in (("ok value", True), ("", False), ("a\nb", False), ("a\rb", False),
+                                ("a\r\nb", False)):
+                with self.subTest(value=value, task=task[:40]):
+                    result = subprocess.run(
+                        [sys.executable, "-m", "ansible.cli.playbook", "-i", "localhost,", "-c", "local",
+                         str(playbook), "-e", json.dumps({"credentials": [value]})],
+                        env=self.env, capture_output=True, text=True, timeout=120, check=False)
+                    self.assertEqual(result.returncode == 0, good, result.stdout + result.stderr)
+
+    def test_playbook(self):
+        program = self.directory / "vwsm"
+        program.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                           f"VALUES = {VALUES!a}\n"
+                           f"if {EMPTY!r} in sys.argv:\n"
+                           "    sys.exit(os.environ['FAKE_MODE'] + '\\ndummy-secret ' + os.environ['VWSM_ACCESS_TOKEN'])\n"
+                           "print(json.dumps({i: VALUES[i] for i in sys.argv[4:]}))\n", encoding="utf-8")
+        program.chmod(0o700)
+        playbook = self.directory / "play.yml"
+        playbook.write_text(PLAYBOOK.replace("FIRST", FIRST).replace("SECOND", SECOND).replace("FAILS", EMPTY), encoding="utf-8")
+        for mode, outage in (("Error: io: Connection refused", "True"), ("Error: /x: 403 no", "False")):
+            with self.subTest(mode=mode):
+                output = self.cli("playbook", "-i", "localhost,", "-c", "local", "-vvv", str(playbook),
+                                  VWSM_EXECUTABLE=str(program), VWSM_SERVER=SERVER, VWSM_ACCESS_TOKEN=TOKEN,
+                                  FAKE_MODE=mode, WANTED=json.dumps(VALUE))
+                self.assertIn("outage=" + outage, output)
+                self.assertNotIn(TOKEN, output)
+                self.assertNotIn("dummy-secret", output)
+                self.assertNotIn("p\u00e4ss", output)
 
 
 if __name__ == "__main__":
