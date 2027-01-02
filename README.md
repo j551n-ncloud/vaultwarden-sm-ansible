@@ -21,7 +21,7 @@ CAUTION: Ansible can print the values of the secrets. Set `no_log: true` on each
 ## Requirements
 
 - `ansible-core` 2.17 or later on the controller
-- `vwsm` on the controller, tested with version 0.2.0
+- `vwsm` on the controller, the plugin is made for version 0.2.0
 - A Linux or macOS controller
 
 ## Setup
