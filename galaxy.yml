@@ -1,0 +1,22 @@
+---
+namespace: j551n
+name: vaultwarden_sm
+version: 0.1.0
+readme: README.md
+authors:
+  - j551n-ncloud (https://github.com/j551n-ncloud)
+description: Lookup plugin for the Secrets Manager of an unofficial Vaultwarden fork. Not from Vaultwarden or Bitwarden.
+license_file: LICENSE
+tags:
+  - secrets
+  - vaultwarden
+repository: https://github.com/j551n-ncloud/vaultwarden-sm-ansible
+documentation: https://github.com/j551n-ncloud/vaultwarden-sm-ansible#readme
+homepage: https://github.com/j551n-ncloud/vaultwarden-sm-ansible
+issues: https://github.com/j551n-ncloud/vaultwarden-sm-ansible/issues
+build_ignore:
+  - .github
+  - lookup_plugins
+  - '*.pyc'
+  - '__pycache__'
+  - '*.tar.gz'
